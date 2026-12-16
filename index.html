@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pocket IDE</title>
+<!-- Editor library. If your network blocks this CDN the app falls back to a plain text box. -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/css/css.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/htmlmixed/htmlmixed.min.js"></script>
+<style>
+  :root {
+    --bg: #12151b; --panel: #1a1e27; --panel2: #222734; --line: #2e3443;
+    --text: #e6e9ef; --dim: #8d95a8; --accent: #5ad19a; --accent-ink: #0c2218;
+    --warn: #f2c14e; --bad: #f2777a; --new: #6cb6ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: flex; flex-direction: column; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--dim); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  button.primary:disabled { opacity: .5; cursor: not-allowed; }
+  button.link { background: none; border: none; padding: 0; color: var(--new); text-decoration: underline; }
+  input[type=text], input[type=password], textarea { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 15px; margin: 0; letter-spacing: .3px; }
+  #repoLabel { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #saveState { color: var(--dim); font-size: 12px; margin-left: auto; white-space: nowrap; }
+  .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; background: var(--accent-ink); color: var(--accent); font-size: 12px; text-align: center; }
+
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1fr); }
+  aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .side-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
+  .side-head button { padding: 2px 8px; }
+  #fileList { list-style: none; margin: 0; padding: 0 4px 8px; overflow: auto; flex: 1; }
+  #fileList li { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 5px; cursor: pointer; }
+  #fileList li:hover { background: var(--panel2); }
+  #fileList li.active { background: var(--panel2); box-shadow: inset 2px 0 0 var(--accent); }
+  #fileList li.binary { color: var(--dim); cursor: default; }
+  #fileList .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #fileList .mark { font-size: 11px; font-weight: 700; }
+  .mark.M { color: var(--warn); } .mark.N { color: var(--new); } .mark.D { color: var(--bad); }
+  #fileList li.deleted .name { text-decoration: line-through; color: var(--dim); }
+  #fileList .del { visibility: hidden; background: none; border: none; padding: 0 2px; color: var(--dim); }
+  #fileList li:hover .del { visibility: visible; }
+
+  #editorPane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--line); }
+  .pane-head { padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); color: var(--dim); font-size: 12px; display: flex; gap: 8px; align-items: center; }
+  .pane-head .spacer { flex: 1; }
+  .pane-head button { padding: 2px 8px; font-size: 12px; }
+  #editorHost { flex: 1; min-height: 0; position: relative; }
+  #editorHost .CodeMirror { position: absolute; inset: 0; height: auto; font: 13px/1.5 ui-monospace, "Cascadia Code", Menlo, Consolas, monospace; background: var(--bg); color: var(--text); }
+  .CodeMirror-gutters { background: var(--bg); border-right: 1px solid var(--line); }
+  .CodeMirror-linenumber { color: #566076; }
+  .CodeMirror-cursor { border-left-color: var(--text); }
+  .cm-s-default .cm-tag { color: #7ee0b0; } .cm-s-default .cm-attribute { color: #e8c275; }
+  .cm-s-default .cm-string { color: #f0a08c; } .cm-s-default .cm-keyword { color: #c59cf5; }
+  .cm-s-default .cm-comment { color: #6c768c; } .cm-s-default .cm-number, .cm-s-default .cm-atom { color: #8cc8ff; }
+  .cm-s-default .cm-property, .cm-s-default .cm-qualifier { color: #8cc8ff; } .cm-s-default .cm-def, .cm-s-default .cm-variable-2 { color: #e6e9ef; }
+  .CodeMirror-selected { background: #2f3b55 !important; }
+  #plainEditor { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; border: 0; border-radius: 0; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; tab-size: 2; white-space: pre; }
+
+  #previewPane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  #preview { flex: 1; width: 100%; border: 0; background: #fff; min-height: 0; }
+  #console { height: 110px; overflow: auto; background: var(--bg); border-top: 1px solid var(--line); padding: 6px 10px; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  #console:empty::before { content: "console.log output and errors show up here"; color: #566076; }
+  #console .warn { color: var(--warn); } #console .error { color: var(--bad); }
+
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 20px; width: min(560px, 92vw); max-height: 90vh; overflow: auto; }
+  dialog::backdrop { background: rgba(0,0,0,.55); }
+  dialog h2 { margin: 0 0 12px; font-size: 17px; }
+  dialog label { display: block; margin: 12px 0 4px; font-weight: 600; }
+  dialog .hint { color: var(--dim); font-size: 12.5px; margin: 4px 0 0; }
+  dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+  .learn { background: var(--panel2); border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0; padding: 8px 12px; margin: 8px 0 12px; font-size: 13px; }
+  .no-learn .learn { display: none; }
+  .step { color: var(--accent); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; margin-top: 16px; }
+  #stageList { list-style: none; padding: 0; margin: 6px 0; max-height: 180px; overflow: auto; }
+  #stageList li { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+  #stageList label { margin: 0; font-weight: 400; display: flex; gap: 8px; align-items: center; }
+  .msg { margin-top: 12px; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
+  .msg.err { background: #3a1f24; color: #ffb3b5; } .msg.ok { background: #173326; color: #a9efcb; }
+  .msg:empty { display: none; }
+  #history { list-style: none; padding: 0; margin: 6px 0 0; font-size: 12.5px; color: var(--dim); max-height: 110px; overflow: auto; }
+  #history b { color: var(--text); font-weight: 600; }
+  a { color: var(--new); }
+  @media (max-width: 800px) { main { grid-template-columns: 140px minmax(0,1fr); grid-template-rows: 1fr 1fr; } aside { grid-row: 1 / 3; } #editorPane { border-right: 0; border-bottom: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pocket IDE</h1>
+  <span id="repoLabel">Local project (not connected)</span>
+  <span id="saveState">Saved on this device</span>
+  <button id="connectBtn">Connect GitHub</button>
+  <button id="commitBtn" class="primary">Commit<span id="changeCount" class="badge">0</span></button>
+</header>
+
+<main>
+  <aside>
+    <div class="side-head"><span>Files</span><button id="newFileBtn" title="New file">+ New</button></div>
+    <ul id="fileList"></ul>
+  </aside>
+  <section id="editorPane">
+    <div class="pane-head"><span id="currentFile">No file open</span></div>
+    <div id="editorHost"></div>
+  </section>
+  <section id="previewPane">
+    <div class="pane-head"><span>Preview: <span id="previewEntry">-</span></span><span class="spacer"></span><button id="refreshBtn">Refresh</button><button id="clearConsoleBtn">Clear console</button></div>
+    <iframe id="preview" title="Live preview" sandbox="allow-scripts allow-modals allow-forms"></iframe>
+    <div id="console" aria-label="Console output"></div>
+  </section>
+</main>
+
+<!-- Connect dialog -->
+<dialog id="connectDlg">
+  <form method="dialog" id="connectForm">
+    <h2>Connect a GitHub repo</h2>
+    <label for="repoInput">Repository</label>
+    <input type="text" id="repoInput" placeholder="username/repo-name" autocomplete="off" spellcheck="false">
+    <label for="branchInput">Branch</label>
+    <input type="text" id="branchInput" placeholder="leave blank for the default branch" autocomplete="off" spellcheck="false">
+    <label for="tokenInput">Personal access token</label>
+    <input type="password" id="tokenInput" placeholder="github_pat_..." autocomplete="off">
+    <p class="hint">Needed to commit (and to open private repos). On GitHub go to Settings &rarr; Developer settings &rarr; Fine-grained tokens, pick only this repo, and give it <b>Contents: Read and write</b>. The token stays in this browser only. On a shared Chromebook, press "Forget token" when you're done.</p>
+    <div id="connectMsg" class="msg err"></div>
+    <div class="row">
+      <button type="button" id="forgetBtn">Forget token</button>
+      <button type="button" id="localBtn">Use local project</button>
+      <button type="button" id="connectCancel">Cancel</button>
+      <button type="submit" class="primary" id="connectGo">Open repo</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- New file dialog -->
+<dialog id="newDlg">
+  <form method="dialog" id="newForm">
+    <h2>New file</h2>
+    <label for="newName">File name</label>
+    <input type="text" id="newName" placeholder="about.html or css/extra.css" autocomplete="off" spellcheck="false">
+    <div id="newMsg" class="msg err"></div>
+    <div class="row"><button type="button" id="newCancel">Cancel</button><button type="submit" class="primary">Create</button></div>
+  </form>
+</dialog>
+
+<!-- Commit dialog -->
+<dialog id="commitDlg">
+  <form method="dialog" id="commitForm">
+    <h2>Commit your changes</h2>
+    <label style="font-weight:400;margin:0;display:flex;gap:8px;align-items:center"><input type="checkbox" id="learnToggle" checked> Explain each step</label>
+    <div class="learn">A <b>commit</b> is a saved snapshot of your project with a note attached. Your typing is already autosaved on this device, but a commit is what records it in the project's history so you (and teammates) can see what changed and go back if something breaks.</div>
+
+    <div class="step">Step 1: Choose what goes in</div>
+    <div class="learn">This is called <b>staging</b>. Tick only the files that belong together. One commit should be one idea, like "add the nav bar". <b style="color:var(--new)">N</b> = new file, <b style="color:var(--warn)">M</b> = modified, <b style="color:var(--bad)">D</b> = deleted.</div>
+    <ul id="stageList"></ul>
+
+    <div class="step">Step 2: Describe it</div>
+    <div class="learn">The <b>commit message</b> says what this change does. Start with a verb and keep it short: "Add contact form", "Fix header overlap on mobile". Avoid "stuff" or "update", because future you won't know what it means.</div>
+    <input type="text" id="commitMessage" maxlength="120" placeholder="Add a short description of what changed" autocomplete="off">
+
+    <div class="step">Step 3: Commit</div>
+    <div class="learn" id="pushExplain"></div>
+    <div id="commitMsg" class="msg"></div>
+    <div id="historyWrap" hidden>
+      <div class="step">Practice history</div>
+      <ul id="history"></ul>
+    </div>
+    <div class="row"><button type="button" id="commitCancel">Close</button><button type="submit" class="primary" id="commitGo">Commit</button></div>
+  </form>
+</dialog>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const LS = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+  };
+
+  const TEXT_EXT = /\.(html?|css|js|mjs|cjs|json|md|markdown|txt|svg|xml|ya?ml|py|ts|jsx|tsx|csv|toml|ini|sh|gitignore|gitattributes|editorconfig|webmanifest)$/i;
+  const TEXT_NAMES = /^(license|readme|cname|\.nojekyll|\.gitignore)$/i;
+  const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon', avif: 'image/avif' };
+
+  const STARTER = {
+    'index.html': '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8">\n  <title>My page</title>\n  <link rel="stylesheet" href="style.css">\n</head>\n<body>\n  <h1>Hello!</h1>\n  <p>Edit me and watch the preview update.</p>\n  <button id="btn">Click me</button>\n  <script src="script.js"><\/script>\n</body>\n</html>\n',
+    'style.css': 'body {\n  font-family: system-ui, sans-serif;\n  max-width: 40rem;\n  margin: 3rem auto;\n  padding: 0 1rem;\n}\n\nh1 {\n  color: rebeccapurple;\n}\n',
+    'script.js': 'const btn = document.getElementById("btn");\nlet count = 0;\n\nbtn.addEventListener("click", () => {\n  count++;\n  btn.textContent = "Clicked " + count + " times";\n  console.log("count is", count);\n});\n'
+  };
+
+  // ---------- State ----------
+  const state = {
+    mode: 'local',            // 'local' | 'github'
+    owner: '', repo: '', branch: '',
+    token: LS.get('pocket:token', ''),
+    files: new Map(),         // path -> {sha, binary, loaded, original, content, isNew, deleted}
+    active: null,
+    previewEntry: null,
+    blobCache: new Map()
+  };
+  const draftKey = () => state.mode === 'github' ? `pocket:draft:${state.owner}/${state.repo}@${state.branch}` : 'pocket:draft:local';
+
+  const isText = (p) => { const n = p.split('/').pop(); return TEXT_EXT.test(n) || TEXT_NAMES.test(n); };
+  const isChanged = (f) => f.deleted ? !f.isNew : (f.isNew || (f.loaded && f.content !== f.original));
+  const changedPaths = () => [...state.files].filter(([, f]) => isChanged(f)).map(([p]) => p).sort();
+  const statusOf = (f) => f.deleted ? 'D' : f.isNew ? 'N' : 'M';
+
+  // ---------- Editor (CodeMirror with textarea fallback) ----------
+  const editor = (function () {
+    const host = $('editorHost');
+    let onChange = () => {}, silent = false;
+    if (window.CodeMirror) {
+      const cm = CodeMirror(host, { lineNumbers: true, tabSize: 2, indentUnit: 2, lineWrapping: false, readOnly: 'nocursor' });
+      cm.on('change', () => { if (!silent) onChange(cm.getValue()); });
+      const modeFor = (p) => /\.html?$/i.test(p) ? 'htmlmixed' : /\.css$/i.test(p) ? 'css' : /\.(js|mjs|cjs|ts|jsx|tsx)$/i.test(p) ? 'javascript' : /\.json$/i.test(p) ? { name: 'javascript', json: true } : /\.(svg|xml)$/i.test(p) ? 'xml' : null;
+      return {
+        set(text, path) { silent = true; cm.setOption('mode', modeFor(path || '')); cm.setValue(text); cm.clearHistory(); cm.setOption('readOnly', false); silent = false; cm.refresh(); },
+        disable() { silent = true; cm.setValue(''); cm.setOption('readOnly', 'nocursor'); silent = false; },
+        onChange(fn) { onChange = fn; }
+      };
+    }
+    const ta = document.createElement('textarea');
+    ta.id = 'plainEditor'; ta.spellcheck = false; ta.disabled = true; ta.setAttribute('aria-label', 'Code editor');
+    host.appendChild(ta);
+    ta.addEventListener('input', () => onChange(ta.value));
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') { e.preventDefault(); const s = ta.selectionStart; ta.setRangeText('  ', s, ta.selectionEnd, 'end'); onChange(ta.value); }
+    });
+    return {
+      set(text) { ta.disabled = false; ta.value = text; ta.scrollTop = 0; },
+      disable() { ta.value = ''; ta.disabled = true; },
+      onChange(fn) { onChange = fn; }
+    };
+  })();
+
+  // ---------- GitHub API ----------
+  async function gh(path, opts) {
+    opts = opts || {};
+    const headers = { 'Accept': 'application/vnd.github+json' };
+    if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+    if (opts.body) headers['Content-Type'] = 'application/json';
+    let res;
+    try { res = await fetch('https://api.github.com' + path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined }); }
+    catch (e) { throw new Error('Could not reach api.github.com. Check your connection (or it may be blocked on this network).'); }
+    if (!res.ok) {
+      let m = ''; try { m = (await res.json()).message || ''; } catch (e) {}
+      const err = new Error(m || res.statusText || ('HTTP ' + res.status)); err.status = res.status; throw err;
+    }
+    return res.status === 204 ? null : res.json();
+  }
+  const repoPath = () => `/repos/${encodeURIComponent(state.owner)}/${encodeURIComponent(state.repo)}`;
+  const encPath = (p) => p.split('/').map(encodeURIComponent).join('/');
+  const b64ToText = (b64) => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g, '')), (c) => c.charCodeAt(0)));
+
+  async function ensureLoaded(path) {
+    const f = state.files.get(path);
+    if (!f || f.loaded || f.binary) return f;
+    if (f.loading) return f.loading;
+    f.loading = (async () => {
+      const blob = await gh(`${repoPath()}/git/blobs/${f.sha}`);
+      f.original = b64ToText(blob.content);
+      if (f.content === null) f.content = f.original;
+      f.loaded = true; f.loading = null;
+      return f;
+    })();
+    try { return await f.loading; } catch (e) { f.loading = null; throw e; }
+  }
+  async function blobDataUrl(path) {
+    const f = state.files.get(path);
+    if (!f || !f.sha) return null;
+    if (state.blobCache.has(f.sha)) return state.blobCache.get(f.sha);
+    const blob = await gh(`${repoPath()}/git/blobs/${f.sha}`);
+    const ext = path.split('.').pop().toLowerCase();
+    const url = `data:${MIME[ext] || 'application/octet-stream'};base64,${blob.content.replace(/\s/g, '')}`;
+    state.blobCache.set(f.sha, url);
+    return url;
+  }
+
+  // ---------- Loading projects ----------
+  function loadLocal() {
+    state.mode = 'local'; state.owner = state.repo = state.branch = '';
+    state.files = new Map(); state.blobCache = new Map();
+    const base = LS.get('pocket:base:local', null);       // last practice-committed snapshot
+    const draft = LS.get('pocket:draft:local', null);
+    if (base) for (const p in base) state.files.set(p, { sha: null, binary: false, loaded: true, original: base[p], content: base[p], isNew: false, deleted: false });
+    if (draft) applyDraft(draft);
+    else if (!base) for (const p in STARTER) state.files.set(p, { sha: null, binary: false, loaded: true, original: null, content: STARTER[p], isNew: true, deleted: false });
+    LS.set('pocket:last', { mode: 'local' });
+    afterLoad();
+  }
+
+  async function loadRepo(owner, repo, branch) {
+    const prev = { owner: state.owner, repo: state.repo, mode: state.mode };
+    state.owner = owner; state.repo = repo;
+    try {
+      const info = await gh(repoPath());
+      branch = branch || info.default_branch;
+      let tree;
+      try { tree = await gh(`${repoPath()}/git/trees/${encPath(branch)}?recursive=1`); }
+      catch (e) {
+        if (e.status === 409) throw new Error('This repo is empty. On GitHub, add a README first (the "Add a README" button), then open it here.');
+        if (e.status === 404) throw new Error(`Branch "${branch}" was not found in this repo.`);
+        throw e;
+      }
+      state.mode = 'github'; state.branch = branch;
+      state.files = new Map(); state.blobCache = new Map();
+      for (const t of tree.tree) {
+        if (t.type !== 'blob') continue;
+        state.files.set(t.path, { sha: t.sha, binary: !isText(t.path), loaded: false, original: null, content: null, isNew: false, deleted: false });
+      }
+      const draft = LS.get(draftKey(), null);
+      if (draft) {
+        await Promise.all(Object.keys(draft).filter((p) => state.files.has(p) && !state.files.get(p).binary).map((p) => ensureLoaded(p).catch(() => {})));
+        applyDraft(draft);
+      }
+      LS.set('pocket:last', { mode: 'github', owner, repo, branch });
+      afterLoad();
+    } catch (e) {
+      state.owner = prev.owner; state.repo = prev.repo;
+      if (e.status === 404) throw new Error('Repo not found. Check the name, or add a token if it is private.');
+      if (e.status === 401) throw new Error('GitHub rejected the token. It may be expired or mistyped.');
+      throw e;
+    }
+  }
+
+  function applyDraft(draft) {
+    for (const p in draft) {
+      const d = draft[p], f = state.files.get(p);
+      if (f) {
+        if (f.binary) continue;
+        if (d.deleted) f.deleted = true; else if (typeof d.content === 'string') f.content = d.content;
+      } else if (!d.deleted && typeof d.content === 'string') {
+        state.files.set(p, { sha: null, binary: false, loaded: true, original: null, content: d.content, isNew: true, deleted: false });
+      }
+    }
+  }
+
+  function afterLoad() {
+    $('repoLabel').textContent = state.mode === 'github' ? `${state.owner}/${state.repo} @ ${state.branch}` : 'Local project (not connected)';
+    state.active = null; state.previewEntry = null;
+    editor.disable(); $('currentFile').textContent = 'No file open';
+    renderFiles(); updateCounts();
+    const first = ['index.html'].concat([...state.files.keys()].filter((p) => /\.html?$/i.test(p)).sort(), [...state.files.keys()].sort())
+      .find((p) => state.files.has(p) && !state.files.get(p).binary && !state.files.get(p).deleted);
+    if (first) openFile(first); else schedulePreview(0);
+  }
+
+  // ---------- Autosave ----------
+  let saveTimer = null;
+  function scheduleSave() {
+    $('saveState').textContent = 'Saving...';
+    clearTimeout(saveTimer); saveTimer = setTimeout(saveDraft, 300);
+  }
+  function saveDraft() {
+    const draft = {};
+    for (const [p, f] of state.files) if (isChanged(f)) draft[p] = f.deleted ? { deleted: true } : { content: f.content };
+    const ok = Object.keys(draft).length ? LS.set(draftKey(), draft) : (LS.del(draftKey()), true);
+    $('saveState').textContent = ok ? 'Saved on this device' : 'Could not autosave (browser storage is full or disabled)';
+    $('saveState').style.color = ok ? '' : 'var(--bad)';
+  }
+  window.addEventListener('beforeunload', () => { clearTimeout(saveTimer); saveDraft(); });
+
+  // ---------- File list ----------
+  function renderFiles() {
+    const ul = $('fileList'); ul.textContent = '';
+    const paths = [...state.files.keys()].sort((a, b) => a.localeCompare(b));
+    if (!paths.length) { const li = document.createElement('li'); li.className = 'binary'; li.textContent = 'No files yet'; ul.appendChild(li); return; }
+    for (const p of paths) {
+      const f = state.files.get(p);
+      const li = document.createElement('li');
+      li.title = p;
+      if (p === state.active) li.classList.add('active');
+      if (f.binary) li.classList.add('binary');
+      if (f.deleted) li.classList.add('deleted');
+      const name = document.createElement('span'); name.className = 'name'; name.textContent = p; li.appendChild(name);
+      if (isChanged(f)) { const m = document.createElement('span'); m.className = 'mark ' + statusOf(f); m.textContent = statusOf(f); m.title = { M: 'Modified', N: 'New', D: 'Deleted' }[statusOf(f)]; li.appendChild(m); }
+      if (!f.binary) {
+        const del = document.createElement('button'); del.className = 'del'; del.type = 'button';
+        del.textContent = f.deleted ? '↩' : '×'; del.title = f.deleted ? 'Restore file' : 'Delete file'; del.setAttribute('aria-label', del.title + ' ' + p);
+        del.addEventListener('click', (e) => { e.stopPropagation(); toggleDelete(p); });
+        li.appendChild(del);
+        li.addEventListener('click', () => { if (!f.deleted) openFile(p); });
+      }
+      ul.appendChild(li);
+    }
+  }
+  function updateCounts() { $('changeCount').textContent = changedPaths().length; }
+
+  function toggleDelete(p) {
+    const f = state.files.get(p); if (!f) return;
+    if (f.deleted) f.deleted = false;
+    else if (f.isNew) state.files.delete(p);
+    else f.deleted = true;
+    if (state.active === p && (!state.files.has(p) || f.deleted)) { state.active = null; editor.disable(); $('currentFile').textContent = 'No file open'; }
+    renderFiles(); updateCounts(); scheduleSave(); schedulePreview(0);
+  }
+
+  async function openFile(p) {
+    const f = state.files.get(p); if (!f || f.binary || f.deleted) return;
+    $('currentFile').textContent = 'Opening ' + p + '...';
+    try { await ensureLoaded(p); }
+    catch (e) { $('currentFile').textContent = 'Could not open ' + p + ': ' + e.message; return; }
+    state.active = p;
+    $('currentFile').textContent = p;
+    editor.set(f.content, p);
+    if (/\.html?$/i.test(p)) state.previewEntry = p;
+    renderFiles(); schedulePreview(0);
+  }
+
+  editor.onChange((text) => {
+    const f = state.files.get(state.active); if (!f) return;
+    const was = isChanged(f);
+    f.content = text;
+    if (was !== isChanged(f)) { renderFiles(); updateCounts(); }
+    scheduleSave(); schedulePreview(400);
+  });
+
+  // ---------- Live preview ----------
+  function resolvePath(baseFile, rel) {
+    if (!rel || /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(rel)) return null;
+    rel = rel.split('#')[0].split('?')[0];
+    const parts = rel.charAt(0) === '/' ? [] : baseFile.split('/').slice(0, -1);
+    for (const seg of rel.split('/')) {
+      if (seg === '' || seg === '.') continue;
+      if (seg === '..') { if (!parts.length) return null; parts.pop(); } else parts.push(seg);
+    }
+    try { return decodeURIComponent(parts.join('/')); } catch (e) { return parts.join('/'); }
+  }
+  async function textOf(path) {
+    const f = state.files.get(path);
+    if (!f || f.deleted || f.binary) return null;
+    await ensureLoaded(path);
+    return f.content;
+  }
+  const HOOK = '(function(){function s(t,a){try{parent.postMessage({__pocket:1,type:t,text:Array.prototype.map.call(a,function(x){if(typeof x==="string")return x;try{return JSON.stringify(x)}catch(e){return String(x)}}).join(" ")},"*")}catch(e){}}' +
+    '["log","info","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){s(k,arguments);o.apply(console,arguments)}});' +
+    'window.addEventListener("error",function(e){s("error",[e.message||"Script error"])});' +
+    'window.addEventListener("unhandledrejection",function(e){s("error",["Unhandled promise rejection: "+(e.reason&&e.reason.message||e.reason)])});' +
+    'document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(!h||h.charAt(0)==="#")return;e.preventDefault();' +
+    'if(/^([a-z][a-z0-9+.-]*:|\\/\\/)/i.test(h)){parent.postMessage({__pocket:1,type:"external",href:a.href},"*")}else{parent.postMessage({__pocket:1,type:"nav",href:h},"*")}});})();';
+
+  let previewTimer = null, previewSeq = 0;
+  function schedulePreview(ms) { clearTimeout(previewTimer); previewTimer = setTimeout(buildPreview, ms); }
+
+  async function buildPreview() {
+    const seq = ++previewSeq;
+    const live = (p) => state.files.has(p) && !state.files.get(p).deleted;
+    let entry = state.previewEntry;
+    if (!entry || !live(entry)) entry = live('index.html') ? 'index.html' : [...state.files.keys()].sort().find((p) => /\.html?$/i.test(p) && live(p)) || null;
+    state.previewEntry = entry;
+    $('previewEntry').textContent = entry || '-';
+    const frame = $('preview');
+    if (!entry) { frame.srcdoc = '<body style="font-family:system-ui;color:#555;padding:2rem">Add an <b>index.html</b> file to see a preview here.</body>'; return; }
+    try {
+      const html = await textOf(entry);
+      const doc = new DOMParser().parseFromString(html || '', 'text/html');
+      const jobs = [];
+      doc.querySelectorAll('link[rel~="stylesheet"][href]').forEach((el) => {
+        const p = resolvePath(entry, el.getAttribute('href')); if (!p || !live(p)) return;
+        jobs.push(textOf(p).then((css) => { if (css === null) return; const st = doc.createElement('style'); st.textContent = css; if (el.media) st.media = el.media; el.replaceWith(st); }));
+      });
+      doc.querySelectorAll('script[src]').forEach((el) => {
+        const p = resolvePath(entry, el.getAttribute('src')); if (!p || !live(p)) return;
+        jobs.push(textOf(p).then((js) => { if (js === null) return; el.removeAttribute('src'); el.textContent = js.replace(/<\/script/gi, '<\\/script'); }));
+      });
+      doc.querySelectorAll('img[src], source[src], video[poster], link[rel~="icon"][href]').forEach((el) => {
+        const attr = el.hasAttribute('src') ? 'src' : el.hasAttribute('poster') ? 'poster' : 'href';
+        const p = resolvePath(entry, el.getAttribute(attr)); if (!p || !live(p)) return;
+        const f = state.files.get(p);
+        if (f.binary) jobs.push(blobDataUrl(p).then((u) => { if (u) el.setAttribute(attr, u); }));
+        else if (/\.svg$/i.test(p)) jobs.push(textOf(p).then((svg) => { if (svg !== null) el.setAttribute(attr, 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)); }));
+      });
+      await Promise.all(jobs.map((j) => j.catch(() => {})));
+      if (seq !== previewSeq) return;
+      const hook = doc.createElement('script'); hook.textContent = HOOK;
+      (doc.head || doc.documentElement).prepend(hook);
+      $('console').textContent = '';
+      frame.srcdoc = '<!DOCTYPE html>' + doc.documentElement.outerHTML;
+    } catch (e) {
+      if (seq === previewSeq) logLine('error', 'Preview failed: ' + e.message);
+    }
+  }
+  function logLine(type, text) {
+    const c = $('console'); const d = document.createElement('div');
+    if (type === 'warn' || type === 'error') d.className = type;
+    d.textContent = text; c.appendChild(d); c.scrollTop = c.scrollHeight;
+    while (c.childNodes.length > 300) c.removeChild(c.firstChild);
+  }
+  window.addEventListener('message', (e) => {
+    if (e.source !== $('preview').contentWindow || !e.data || e.data.__pocket !== 1) return;
+    const d = e.data;
+    if (d.type === 'nav') {
+      const p = resolvePath(state.previewEntry || 'index.html', String(d.href));
+      const target = p && state.files.has(p) ? p : (p && state.files.has(p + '/index.html') ? p + '/index.html' : (p === '' && state.files.has('index.html') ? 'index.html' : null));
+      if (target && /\.html?$/i.test(target)) { state.previewEntry = target; schedulePreview(0); }
+      else logLine('warn', 'Link target not found in this project: ' + d.href);
+    } else if (d.type === 'external') {
+      if (/^https?:/i.test(String(d.href))) window.open(String(d.href), '_blank', 'noopener');
+    } else logLine(String(d.type), String(d.text).slice(0, 2000));
+  });
+  $('refreshBtn').addEventListener('click', () => schedulePreview(0));
+  $('clearConsoleBtn').addEventListener('click', () => { $('console').textContent = ''; });
+
+  // ---------- New file ----------
+  $('newFileBtn').addEventListener('click', () => { $('newName').value = ''; $('newMsg').textContent = ''; $('newDlg').showModal(); });
+  $('newCancel').addEventListener('click', () => $('newDlg').close());
+  $('newForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = $('newName').value.trim().replace(/^\/+/, '');
+    let err = '';
+    if (!name) err = 'Type a file name.';
+    else if (/(^|\/)\.\.?(\/|$)/.test(name) || /\/\/|\/$|[\\:*?"<>|]/.test(name)) err = 'That name has characters or path parts that are not allowed.';
+    else if (!isText(name)) err = 'Use a text file type such as .html, .css, .js, .json or .md.';
+    else if (state.files.has(name) && !state.files.get(name).deleted) err = 'A file with that name already exists.';
+    if (err) { $('newMsg').textContent = err; return; }
+    const ex = state.files.get(name);
+    if (ex) { ex.deleted = false; ex.content = ''; }
+    else state.files.set(name, { sha: null, binary: false, loaded: true, original: null, content: /\.html?$/i.test(name) ? '<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="utf-8">\n  <title>New page</title>\n</head>\n<body>\n\n</body>\n</html>\n' : '', isNew: true, deleted: false });
+    $('newDlg').close();
+    updateCounts(); scheduleSave(); openFile(name);
+  });
+
+  // ---------- Connect ----------
+  $('connectBtn').addEventListener('click', () => {
+    $('repoInput').value = state.mode === 'github' ? `${state.owner}/${state.repo}` : '';
+    $('branchInput').value = state.mode === 'github' ? state.branch : '';
+    $('tokenInput').value = state.token;
+    $('connectMsg').textContent = '';
+    $('connectDlg').showModal();
+  });
+  $('connectCancel').addEventListener('click', () => $('connectDlg').close());
+  $('forgetBtn').addEventListener('click', () => { state.token = ''; LS.del('pocket:token'); $('tokenInput').value = ''; $('connectMsg').className = 'msg ok'; $('connectMsg').textContent = 'Token removed from this browser.'; });
+  $('localBtn').addEventListener('click', () => { saveDraft(); loadLocal(); $('connectDlg').close(); });
+  $('connectForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = $('connectMsg'); msg.className = 'msg err'; msg.textContent = '';
+    const m = $('repoInput').value.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '').match(/^([\w.-]+)\/([\w.-]+)/);
+    if (!m) { msg.textContent = 'Enter the repo as username/repo-name.'; return; }
+    saveDraft();
+    state.token = $('tokenInput').value.trim();
+    if (state.token) LS.set('pocket:token', state.token); else LS.del('pocket:token');
+    const go = $('connectGo'); go.disabled = true; go.textContent = 'Opening...';
+    try { await loadRepo(m[1], m[2], $('branchInput').value.trim()); $('connectDlg').close(); }
+    catch (err) { msg.textContent = err.message; }
+    finally { go.disabled = false; go.textContent = 'Open repo'; }
+  });
+
+  // ---------- Commit ----------
+  $('learnToggle').checked = LS.get('pocket:learn', true);
+  const applyLearn = () => { $('commitDlg').classList.toggle('no-learn', !$('learnToggle').checked); LS.set('pocket:learn', $('learnToggle').checked); };
+  $('learnToggle').addEventListener('change', applyLearn);
+  $('commitCancel').addEventListener('click', () => $('commitDlg').close());
+
+  function renderHistory() {
+    const hist = LS.get('pocket:history:local', []);
+    $('historyWrap').hidden = state.mode !== 'local' || !hist.length;
+    const ul = $('history'); ul.textContent = '';
+    hist.slice().reverse().forEach((h) => {
+      const li = document.createElement('li'); const b = document.createElement('b'); b.textContent = h.message;
+      li.appendChild(b); li.appendChild(document.createTextNode(` - ${h.files.length} file${h.files.length === 1 ? '' : 's'}, ${new Date(h.time).toLocaleString()}`));
+      ul.appendChild(li);
+    });
+  }
+
+  $('commitBtn').addEventListener('click', () => {
+    applyLearn();
+    const list = $('stageList'); list.textContent = '';
+    const paths = changedPaths();
+    paths.forEach((p, i) => {
+      const f = state.files.get(p), li = document.createElement('li'), lab = document.createElement('label');
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true; cb.value = p; cb.id = 'stage' + i;
+      const mark = document.createElement('span'); mark.className = 'mark ' + statusOf(f); mark.textContent = statusOf(f);
+      const name = document.createElement('span'); name.textContent = p;
+      lab.append(cb, mark, name); li.appendChild(lab); list.appendChild(li);
+    });
+    if (!paths.length) { const li = document.createElement('li'); li.style.color = 'var(--dim)'; li.textContent = 'Nothing has changed since the last commit.'; list.appendChild(li); }
+    $('pushExplain').innerHTML = state.mode === 'github'
+      ? 'Pressing Commit saves the snapshot <b>and pushes it to GitHub</b> in one go, so it shows up on the repo page right away. (In desktop Git these are two commands: <code>git commit</code> then <code>git push</code>.)'
+      : 'You are not connected to GitHub, so this is a <b>practice commit</b>: it is recorded on this device only. It works the same way, and nothing can break. Connect a repo when you want commits to go to GitHub.';
+    $('commitGo').textContent = state.mode === 'github' ? 'Commit and push' : 'Practice commit';
+    $('commitGo').disabled = !paths.length;
+    $('commitMessage').value = '';
+    const cm = $('commitMsg'); cm.className = 'msg'; cm.textContent = '';
+    renderHistory();
+    $('commitDlg').showModal();
+    if (paths.length) $('commitMessage').focus();
+  });
+
+  $('commitForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const out = $('commitMsg'); out.className = 'msg err'; out.textContent = '';
+    const staged = [...$('stageList').querySelectorAll('input:checked')].map((c) => c.value).filter((p) => state.files.has(p) && isChanged(state.files.get(p)));
+    const message = $('commitMessage').value.trim();
+    if (!staged.length) { out.textContent = 'Tick at least one file to include.'; return; }
+    if (!message) { out.textContent = 'Write a commit message first. What did you change?'; $('commitMessage').focus(); return; }
+    if (state.mode === 'github' && !state.token) { out.textContent = 'You need a personal access token to commit. Close this, press "Connect GitHub" and add one.'; return; }
+    const go = $('commitGo'); go.disabled = true; const label = go.textContent; go.textContent = 'Committing...';
+    try {
+      let link = null;
+      if (state.mode === 'github') {
+        const refPath = `${repoPath()}/git/refs/heads/${encPath(state.branch)}`;
+        const ref = await gh(`${repoPath()}/git/ref/heads/${encPath(state.branch)}`);
+        const parent = await gh(`${repoPath()}/git/commits/${ref.object.sha}`);
+        const entries = staged.map((p) => { const f = state.files.get(p); return f.deleted ? { path: p, mode: '100644', type: 'blob', sha: null } : { path: p, mode: '100644', type: 'blob', content: f.content }; });
+        const tree = await gh(`${repoPath()}/git/trees`, { method: 'POST', body: { base_tree: parent.tree.sha, tree: entries } });
+        const commit = await gh(`${repoPath()}/git/commits`, { method: 'POST', body: { message, tree: tree.sha, parents: [ref.object.sha] } });
+        await gh(refPath, { method: 'PATCH', body: { sha: commit.sha } });
+        link = commit.html_url || `https://github.com/${state.owner}/${state.repo}/commit/${commit.sha}`;
+      } else {
+        const hist = LS.get('pocket:history:local', []);
+        hist.push({ message, files: staged, time: Date.now() });
+        LS.set('pocket:history:local', hist.slice(-50));
+      }
+      for (const p of staged) {
+        const f = state.files.get(p);
+        if (f.deleted) state.files.delete(p);
+        else { f.original = f.content; f.isNew = false; f.loaded = true; }
+      }
+      if (state.mode === 'local') {
+        const base = {}; for (const [p, f] of state.files) if (!f.isNew && f.original !== null) base[p] = f.original;
+        LS.set('pocket:base:local', base);
+      }
+      saveDraft(); renderFiles(); updateCounts(); renderHistory();
+      $('stageList').querySelectorAll('input:checked').forEach((c) => c.closest('li').remove());
+      $('commitMessage').value = '';
+      out.className = 'msg ok'; out.textContent = '';
+      out.appendChild(document.createTextNode(state.mode === 'github' ? `Committed ${staged.length} file${staged.length === 1 ? '' : 's'} to ${state.branch}. ` : 'Practice commit recorded on this device. '));
+      if (link) { const a = document.createElement('a'); a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'View it on GitHub'; out.appendChild(a); }
+      go.disabled = !changedPaths().length;
+    } catch (err) {
+      let m = err.message;
+      if (err.status === 401) m = 'GitHub rejected the token. It may be expired or mistyped.';
+      else if (err.status === 403 || err.status === 404) m = 'The token is not allowed to write to this repo. It needs "Contents: Read and write" for this repository. (' + err.message + ')';
+      else if (err.status === 422) m = 'GitHub would not update the branch: ' + err.message + '. Someone may have pushed at the same moment, so try again.';
+      out.className = 'msg err'; out.textContent = 'Commit failed. Your work is still saved on this device. ' + m;
+      go.disabled = false;
+    } finally { go.textContent = label; }
+  });
+
+  // ---------- Start ----------
+  (async function start() {
+    const last = LS.get('pocket:last', null);
+    if (last && last.mode === 'github' && last.owner && last.repo) {
+      $('repoLabel').textContent = `Opening ${last.owner}/${last.repo}...`;
+      try { await loadRepo(last.owner, last.repo, last.branch); return; }
+      catch (e) { loadLocal(); logLine('warn', `Could not reopen ${last.owner}/${last.repo}: ${e.message}`); return; }
+    }
+    loadLocal();
+  })();
+})();
+</script>
+</body>
+</html>
